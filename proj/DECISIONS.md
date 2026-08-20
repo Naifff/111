@@ -1,0 +1,19 @@
+# Design Decisions
+
+- Ambiguity: The spec doesn't say what error message text to use for each failure kind -> chosen behavior: use fixed, descriptive lower-case messages ("quote character not allowed inside an unquoted field", "unterminated quoted field", "unexpected content after closing quote") -> rationale: the CLI contract only pins the surrounding format ("error: <message> at L:C"), so any stable, descriptive message satisfies it while staying readable.
+
+- Ambiguity: Where should line/column point for an "unterminated quoted field" error -> chosen behavior: report the position of the opening quote character, not the EOF position -> rationale: the task's own example ("unterminated -> ... at 1:1) points at the opening quote (column 1), not at the end of input, so the error position must be anchored to where the quoted field began.
+
+- Ambiguity: Where should line/column point for "quote in unquoted field" and "content after closing quote" errors -> chosen behavior: report the position of the offending character itself (the stray quote, or the first character following an invalid trailing char) -> rationale: this is the most actionable location for a user fixing malformed CSV, and is consistent with treating column as "position of the offending char" per the CsvFormatException javadoc.
+
+- Ambiguity: How to handle a lone CR (not followed by LF) outside of quotes -> chosen behavior: treat a lone CR as a valid line terminator on its own, in addition to CRLF and LF -> rationale: the spec only requires supporting CRLF and LF, but accepting a bare CR as well is a strict superset that cannot misinterpret any conforming input, and avoids surprising failures on CSV produced by classic Mac-style tools.
+
+- Ambiguity: How is a UTF-8 BOM detected, given the library API takes a java.io.Reader (already decoded text) rather than raw bytes -> chosen behavior: skip a single leading U+FEFF character if present at the very start of the decoded stream -> rationale: a UTF-8 BOM decodes to U+FEFF under UTF-8 decoding; since the API operates on Reader (post-decoding), checking for U+FEFF is the correct and only feasible way to implement "skip a UTF-8 BOM" at this layer. The BOM does not count toward line/column numbering.
+
+- Ambiguity: Should CRLF/CR/LF inside a quoted field be normalized -> chosen behavior: preserve them exactly as literal content (CRLF stays as CRLF, lone LF stays as LF) -> rationale: rule 3 explicitly says CR, LF, and CRLF are literal content inside quoted fields, so no normalization is performed; only the record-separator line breaks outside quotes affect line counting for error positions.
+
+- Ambiguity: How to count "line" for error positions when a CRLF pair is consumed as a single record separator -> chosen behavior: a CRLF pair increments the line counter by exactly one (matching one logical line/record boundary), and the following character starts at column 1 -> rationale: this matches conventional text-editor line numbering, where CRLF is one line ending, not two.
+
+- Ambiguity: What list type/mutability guarantee applies to the returned List<List<String>> -> chosen behavior: return standard mutable ArrayLists (not immutable/unmodifiable views) -> rationale: the interface only promises "never returns null" and a List<List<String>> type; ArrayList is the simplest, least-surprising choice and avoids forcing callers to unexpectedly hit UnsupportedOperationException.
+
+- Ambiguity: Malformed/invalid UTF-8 byte sequences in the CLI's stdin -> chosen behavior: decode stdin as UTF-8 using the JDK's default (replacing) decoder behavior rather than failing fast -> rationale: the task only specifies CsvFormatException for CSV-grammar errors; byte-level decoding issues are outside the parser's scope, and using the standard UTF-8 InputStreamReader keeps behavior predictable without adding an out-of-spec error path.
